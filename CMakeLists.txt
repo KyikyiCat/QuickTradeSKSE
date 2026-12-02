@@ -1,22 +1,22 @@
 cmake_minimum_required(VERSION 3.21)
 
-project(QuickTrade VERSION 1.0.7.0 LANGUAGES CXX)
+project(QuickTrade VERSION 1.1.0.0 LANGUAGES CXX)
 
 set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
 
 find_package(Git REQUIRED)
 
-set(COMMONLIBSSE_COMMIT "70c1acd5261210982bd52f6d4468a082fe04d798")
+set(COMMONLIBSSE_COMMIT "0048f7342416deabaa547771aa743948f993ec9a")
 set(COMMONLIBSSE_DIR "${CMAKE_BINARY_DIR}/_deps/CommonLibSSE")
 
 if(NOT EXISTS "${COMMONLIBSSE_DIR}/CMakeLists.txt")
 	execute_process(
-		COMMAND "${GIT_EXECUTABLE}" clone --branch v6.7.1 --depth 1 --recurse-submodules --shallow-submodules
+		COMMAND "${GIT_EXECUTABLE}" clone --branch v17.0.0 --depth 1 --recurse-submodules --shallow-submodules
 			https://github.com/alandtse/CommonLibSSE-NG "${COMMONLIBSSE_DIR}"
 		RESULT_VARIABLE COMMONLIB_CLONE_RESULT
 	)
 	if(NOT COMMONLIB_CLONE_RESULT EQUAL 0)
-		message(FATAL_ERROR "Failed to clone CommonLibSSE-NG v6.7.1")
+		message(FATAL_ERROR "Failed to clone CommonLibSSE-NG v17.0.0")
 	endif()
 endif()
 
@@ -32,9 +32,9 @@ if(NOT COMMONLIB_HEAD_RESULT EQUAL 0 OR NOT COMMONLIBSSE_HEAD STREQUAL COMMONLIB
 endif()
 
 set(BUILD_TESTS OFF CACHE BOOL "" FORCE)
-set(ENABLE_SKYRIM_SE OFF CACHE BOOL "" FORCE)
+set(ENABLE_SKYRIM_SE ON CACHE BOOL "" FORCE)
 set(ENABLE_SKYRIM_AE ON CACHE BOOL "" FORCE)
-set(ENABLE_SKYRIM_VR OFF CACHE BOOL "" FORCE)
+set(ENABLE_SKYRIM_VR ON CACHE BOOL "" FORCE)
 set(COMMONLIB_ENABLE_IPO OFF CACHE BOOL "" FORCE)
 
 add_subdirectory("${COMMONLIBSSE_DIR}" CommonLibSSE)

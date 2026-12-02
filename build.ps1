@@ -9,11 +9,11 @@ $OutputEncoding = [System.Text.UTF8Encoding]::new()
 [Console]::OutputEncoding = [System.Text.UTF8Encoding]::new()
 
 $sourceDirectory = [System.IO.Path]::GetFullPath($PSScriptRoot)
-$buildDirectory = 'C:\qt-build'
+$buildDirectory = 'C:\qt-build-v17'
 $packageDirectory = Join-Path $sourceDirectory 'package'
 $packagePluginDirectory = Join-Path $packageDirectory 'SKSE\Plugins'
 $configPath = Join-Path $sourceDirectory 'config\QuickTrade.ini'
-$downloadPackage = 'D:\Games\Skyrim\MO2\downloads\Quick Trade 1.0.7.zip'
+$downloadPackage = 'D:\Games\Skyrim\MO2\downloads\Quick Trade 1.1.0.zip'
 $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\Installer\vswhere.exe'
 
 if (-not (Test-Path -LiteralPath $vswhere -PathType Leaf)) {
@@ -27,7 +27,7 @@ if (-not $visualStudio) {
 
 $cmake = Join-Path $visualStudio 'Common7\IDE\CommonExtensions\Microsoft\CMake\CMake\bin\cmake.exe'
 $ctest = Join-Path $visualStudio 'Common7\IDE\CommonExtensions\Microsoft\CMake\CMake\bin\ctest.exe'
-$vcpkgRoot = Join-Path $visualStudio 'VC\vcpkg'
+$vcpkgRoot = if ($env:VCPKG_ROOT) { $env:VCPKG_ROOT } else { Join-Path $visualStudio 'VC\vcpkg' }
 $vcpkgToolchain = Join-Path $vcpkgRoot 'scripts\buildsystems\vcpkg.cmake'
 
 foreach ($requiredFile in @($cmake, $ctest, $vcpkgToolchain)) {
@@ -96,17 +96,15 @@ foreach ($pattern in $forbiddenPatterns) {
 
 $mainSource = Get-Content -LiteralPath (Join-Path $sourceDirectory 'src\main.cpp') -Raw -Encoding UTF8
 $requiredMetadata = @(
-    '.Version = "1.0.7.0"_v',
-    '.RuntimeCompatibility = { "1.6.1170.0"_v }',
-    '.MinimumSKSEVersion = "2.2.8.0"_v'
+    '.Version = "1.1.0.0"_v',
+    'SKSE::RUNTIME_SSE_1_5_97',
+    'SKSE::RUNTIME_SSE_1_7_104',
+    'SKSE::RUNTIME_VR_1_4_15'
 )
 foreach ($metadata in $requiredMetadata) {
     if (-not $mainSource.Contains($metadata)) {
         throw "Required plugin metadata is missing: $metadata"
     }
-}
-if ($mainSource -match '1\.7\.' -or $mainSource -match '1\.6\.(?!1170)\d+') {
-    throw 'Plugin metadata contains an unsupported Skyrim runtime.'
 }
 if (-not $sourceText.Contains('crosshair->GetActiveTarget()')) {
     throw 'Crosshair actor resolution must use CrosshairPickData::GetActiveTarget().'

@@ -16,9 +16,10 @@ namespace QT::QuickBarter
 {
 	namespace
 	{
-		constexpr std::size_t kProcessButtonVtableIndex = 4;
 		constexpr std::uint32_t kGamepadOffset = 266;
 		constexpr std::uint32_t kGamepadButtonCount = 16;
+		constexpr auto kFirstVRController = RE::INPUT_DEVICE::kVivePrimary;
+		constexpr auto kVRControllerCount = RE::INPUT_DEVICE::kWMRSecondary - kFirstVRController + 1;
 
 		using ProcessButton_t = void(RE::ActivateHandler*, RE::ButtonEvent*, RE::PlayerControlsData*);
 
@@ -34,6 +35,8 @@ namespace QT::QuickBarter
 		std::atomic_uint32_t g_activateGamepadKey{ 0 };
 		std::atomic_uint16_t g_mouseButtonState{ 0 };
 		std::atomic_uint16_t g_gamepadButtonState{ 0 };
+		std::array<std::atomic_uint32_t, kVRControllerCount> g_vrSprintKeys{};
+		std::atomic_uint32_t g_vrSprintState{ 0 };
 
 		[[nodiscard]] bool IsSprintHeld();
 		[[nodiscard]] bool IsRawActivate(const RE::ButtonEvent* a_button);
@@ -80,6 +83,19 @@ namespace QT::QuickBarter
 							} else if (button->IsUp()) {
 								g_gamepadButtonState.fetch_and(
 									static_cast<std::uint16_t>(~bit), std::memory_order_relaxed);
+							}
+						}
+					}
+
+					const auto device = button->GetDevice();
+					if (REL::Module::IsVR() && device >= kFirstVRController && device <= RE::INPUT_DEVICE::kWMRSecondary) {
+						const auto index = static_cast<std::size_t>(device - kFirstVRController);
+						if (button->GetIDCode() == g_vrSprintKeys[index].load(std::memory_order_relaxed)) {
+							const auto bit = 1u << index;
+							if (button->IsPressed()) {
+								g_vrSprintState.fetch_or(bit, std::memory_order_relaxed);
+							} else {
+								g_vrSprintState.fetch_and(~bit, std::memory_order_relaxed);
 							}
 						}
 					}
@@ -155,7 +171,8 @@ namespace QT::QuickBarter
 		{
 			return IsDikKeyDown(g_sprintKeyboardDik.load(std::memory_order_relaxed)) ||
 			       IsMouseButtonDown(g_sprintMouseButton.load(std::memory_order_relaxed)) ||
-			       IsGamepadKeyDown(g_sprintGamepadKey.load(std::memory_order_relaxed));
+			       IsGamepadKeyDown(g_sprintGamepadKey.load(std::memory_order_relaxed)) ||
+			       g_vrSprintState.load(std::memory_order_relaxed) != 0;
 		}
 
 		[[nodiscard]] bool IsRawActivate(const RE::ButtonEvent* a_button)
@@ -452,7 +469,9 @@ namespace QT::QuickBarter
 				return false;
 			}
 
-			RE::BarterMenu::OpenMenu(target.get());
+			// The same engine helper is 50011 in the SE and VR databases and 50955 in AE.
+			static REL::Relocation<void (*)(RE::Actor*)> openBarterMenu{ RELOCATION_ID(50011, 50955) };
+			openBarterMenu(target.get());
 			QT_DIAGNOSTIC(
 				"Opened BarterMenu: formID={:08X} name='{}'",
 				target->GetFormID(),
@@ -515,14 +534,17 @@ namespace QT::QuickBarter
 			}
 
 			auto* controls = RE::PlayerControls::GetSingleton();
-			auto* activateHandler = controls ? controls->activateHandler : nullptr;
+			auto* activateHandler = controls ? controls->GetActivateHandler() : nullptr;
 			if (!activateHandler) {
 				logger::error("ActivateHandler is unavailable at kInputLoaded; quick barter remains disabled");
 				return;
 			}
 
+			// Match PlayerInputHandler::ProcessButton's dispatch in CommonLibSSE-NG.
+			const auto slot = REL::Module::IsVR() ? 0x06u :
+				REL::VersionShift(0x04, RE::PlayerInputHandler::kAE1799AddedVFuncCount, SKSE::RUNTIME_SSE_1_7_99);
 			auto* vtable = *reinterpret_cast<std::uintptr_t**>(activateHandler);
-			g_originalProcessButton = reinterpret_cast<ProcessButton_t*>(vtable[kProcessButtonVtableIndex]);
+			g_originalProcessButton = reinterpret_cast<ProcessButton_t*>(vtable[slot]);
 			if (!g_originalProcessButton || g_originalProcessButton == &HookedProcessButton) {
 				logger::error("ActivateHandler hook chain is invalid");
 				g_originalProcessButton = nullptr;
@@ -531,23 +553,23 @@ namespace QT::QuickBarter
 
 			DWORD oldProtection = 0;
 			if (!::VirtualProtect(
-					&vtable[kProcessButtonVtableIndex], sizeof(void*), PAGE_READWRITE, &oldProtection)) {
+					&vtable[slot], sizeof(void*), PAGE_READWRITE, &oldProtection)) {
 				logger::error("VirtualProtect failed while installing the ActivateHandler hook");
 				g_originalProcessButton = nullptr;
 				return;
 			}
 
-			vtable[kProcessButtonVtableIndex] = reinterpret_cast<std::uintptr_t>(&HookedProcessButton);
+			vtable[slot] = reinterpret_cast<std::uintptr_t>(&HookedProcessButton);
 			DWORD restoredProtection = 0;
 			if (!::VirtualProtect(
-					&vtable[kProcessButtonVtableIndex], sizeof(void*), oldProtection, &restoredProtection)) {
+					&vtable[slot], sizeof(void*), oldProtection, &restoredProtection)) {
 				logger::warn("Failed to restore ActivateHandler vtable page protection");
 			}
 			::FlushInstructionCache(
-				::GetCurrentProcess(), &vtable[kProcessButtonVtableIndex], sizeof(void*));
+				::GetCurrentProcess(), &vtable[slot], sizeof(void*));
 
 			g_hookInstalled = true;
-			logger::info("ActivateHandler hook installed at vtable slot {}", kProcessButtonVtableIndex);
+			logger::info("ActivateHandler hook installed at vtable slot {}", slot);
 		}
 	}
 
@@ -564,6 +586,14 @@ namespace QT::QuickBarter
 			g_mouseButtonState.store(0, std::memory_order_relaxed);
 			logger::warn("ControlMap is unavailable; Sprint modifier detection is disabled");
 			return;
+		}
+
+		if (REL::Module::IsVR()) {
+			g_vrSprintState.store(0, std::memory_order_relaxed);
+			for (std::size_t index = 0; index < g_vrSprintKeys.size(); ++index) {
+				const auto device = static_cast<RE::INPUT_DEVICE>(kFirstVRController + index);
+				g_vrSprintKeys[index].store(controlMap->GetMappedKey("Sprint", device), std::memory_order_relaxed);
+			}
 		}
 
 		const auto keyboardKey = controlMap->GetMappedKey("Sprint", RE::INPUT_DEVICE::kKeyboard);
